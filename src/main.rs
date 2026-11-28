@@ -484,7 +484,10 @@ struct PinApp {
     click_through: bool,
     locked: bool,
     shown: bool,
-    warm_until: f64,    movedrag: Option<((f32, f32), Pos2)>,
+    warm_until: f64,
+    ct_ready: f64,
+    ct_applied: bool,
+    movedrag: Option<((f32, f32), Pos2)>,
     sizdrag: Option<((f32, f32), Pos2, Vec2)>,
     cfg_key: Option<String>,
     anno_tool: u8,
@@ -558,6 +561,8 @@ impl PinApp {
             locked: geom.map(|g| g.lock).unwrap_or(false),
             shown: false,
             warm_until: -1.0,
+            ct_ready: -1.0,
+            ct_applied: false,
             movedrag: None,
             sizdrag: None,
             cfg_key: None,
@@ -811,6 +816,7 @@ mod win_taskbar {
         fn GetWindowLongPtrW(hwnd: HWND, nIndex: i32) -> isize;
         fn SetWindowLongPtrW(hwnd: HWND, nIndex: i32, dwNewLong: isize) -> isize;
         fn SetWindowPos(hwnd: HWND, insert_after: HWND, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
+        fn CallWindowProcW(prev: isize, hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> isize;
     }
     const GWL_EXSTYLE: i32 = -20;
     const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
@@ -826,9 +832,74 @@ mod win_taskbar {
     }
 
     const WS_EX_TRANSPARENT: isize = 0x0020;
+    const WS_EX_LAYERED: isize = 0x0008_0000;
+    const LWA_ALPHA: u32 = 0x0002;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetLayeredWindowAttributes(hwnd: HWND, cr_key: u32, b_alpha: u8, flags: u32) -> i32;
+    }
+
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+    const GWLP_WNDPROC: i32 = -6;
+    const WM_NCHITTEST: u32 = 0x0084;
+    const HTTRANSPARENT: isize = -1;
+    /// click-through state, checked by the window proc below
+    static CT_ON: AtomicBool = AtomicBool::new(false);
+    static PREV_PROC: AtomicIsize = AtomicIsize::new(0);
+    /// HWND of the styled pin window (set by the style hook once found)
+    static SUB_HWND: AtomicIsize = AtomicIsize::new(0);
+
+    /// Click-through, applied the proven way: the WS_EX_LAYERED+WS_EX_TRANSPARENT
+    /// pair with LWA_ALPHA. Returns false if the window handle isn't known yet
+    /// (caller should retry next frame). Doing this AFTER the window has shown
+    /// and presented frames is what avoids the blank-layered-surface trap.
+    pub fn set_passthrough(on: bool) -> bool {
+        let h = SUB_HWND.load(Ordering::Relaxed);
+        if h == 0 {
+            return false;
+        }
+        unsafe {
+            let hwnd = h as HWND;
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let want = if on {
+                (ex | WS_EX_TRANSPARENT | WS_EX_LAYERED) & !0x0004_0000
+            } else {
+                ex & !(WS_EX_TRANSPARENT | WS_EX_LAYERED)
+            };
+            if ex != want {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
+                if on && (ex & WS_EX_LAYERED) == 0 {
+                    SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                }
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
+        true
+    }
+
+    /// Mouse pass-through, emulated: WS_EX_LAYERED (which winit insists on
+    /// pairing with WS_EX_TRANSPARENT) blanks the GL presentation, and on
+    /// this machine WS_EX_TRANSPARENT alone does not forward the clicks.
+    /// Answering WM_NCHITTEST with HTTRANSPARENT hands the mouse to whatever
+    /// window is underneath, no layered styles involved.
+    unsafe extern "system" fn hit_test(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> isize {
+        if msg == WM_NCHITTEST && CT_ON.load(Ordering::Relaxed) {
+            return HTTRANSPARENT;
+        }
+        CallWindowProcW(PREV_PROC.load(Ordering::Relaxed), hwnd, msg, wparam, lparam)
+    }
 
     extern "system" fn each(hwnd: HWND, lparam: isize) -> i32 {
-        let want_ct = lparam != 0;
+        let _ = lparam;
         let mut pid: u32 = 0;
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
         // Filter by our title prefix: the tray helper (untitled) and the GL/IME
@@ -858,11 +929,13 @@ mod win_taskbar {
             // window under plain LWA layered redirection can present an empty
             // surface (the "blank pin until you toggle click-through" bug).
             // Hit-test pass-through works with WS_EX_TRANSPARENT alone.
-            let mut want = (ex & !0x0004_0000 & !0x0008_0000) | WS_EX_TOOLWINDOW;
-            if want_ct {
-                want |= WS_EX_TRANSPARENT;
-            } else {
-                want &= !WS_EX_TRANSPARENT;
+            // only the taskbar-button bits are owned here; TRANSPARENT/LAYERED
+            // belong to set_passthrough (they must survive once applied: the
+            // LAYERED+TRANSPARENT pair is what gives real click-through)
+            let want = (ex & !0x0004_0000) | WS_EX_TOOLWINDOW;
+            SUB_HWND.store(hwnd as isize, Ordering::Relaxed);
+            if PREV_PROC.load(Ordering::Relaxed) == 0 {
+                PREV_PROC.store(SetWindowLongPtrW(hwnd, GWLP_WNDPROC, hit_test as isize), Ordering::Relaxed);
             }
             if ex != want {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
@@ -879,13 +952,17 @@ mod win_taskbar {
 
     /// Returns true once the style (incl. the click-through bit) is applied.
     pub fn hide_from_taskbar(click_through: bool) -> bool {
-        let r = unsafe { EnumWindows(each, click_through as isize) };
+        CT_ON.store(click_through, Ordering::Relaxed);
+        let r = unsafe { EnumWindows(each, 0) };
         r == 0
     }
 }
 #[cfg(not(windows))]
 mod win_taskbar {
     pub fn hide_from_taskbar(_click_through: bool) -> bool {
+        true
+    }
+    pub fn set_passthrough(_on: bool) -> bool {
         true
     }
 }
@@ -918,7 +995,15 @@ impl eframe::App for PinApp {
 
 
 
-        ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(self.click_through));
+        // Click-through (WS_EX_LAYERED + WS_EX_TRANSPARENT with LWA_ALPHA) is
+        // applied directly and only after the window has been presenting real
+        // frames: doing it at creation time left the layered redirection
+        // surface empty (the blank-pin bug), while applying it once the GL
+        // surface is live is the old in-session toggle path that always worked.
+        let tnow = ctx.input(|i| i.time);
+        if self.ct_ready < 0.0 && tnow > 0.9 {
+            self.ct_ready = tnow;
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if self.topmost {
             egui::WindowLevel::AlwaysOnTop
         } else {
@@ -937,6 +1022,10 @@ impl eframe::App for PinApp {
         win_taskbar::hide_from_taskbar(self.click_through);
         if !self.shown {
             self.shown = true;
+        }
+        let ct_live = self.ct_ready > 0.0 && self.click_through;
+        if ct_live != self.ct_applied && win_taskbar::set_passthrough(ct_live) {
+            self.ct_applied = ct_live;
         }
 
         // static pictures produce no animation ticks: pump the redraw for a
@@ -1252,7 +1341,7 @@ impl eframe::App for PinApp {
                         .corner_radius(10.0)
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("PinPicture v 1.9.5 (Rust port)").size(18.0));
+                            ui.label(egui::RichText::new("PinPicture v 1.9.6 (Rust port)").size(18.0));
                             ui.label("Pin any picture to the desktop");
                             ui.label("Original: vhanla — https://github.com/vhanla/PinPicture");
                             ui.label("Right-click picture for the menu · drag with the bar · Ctrl+wheel zoom");
@@ -1691,7 +1780,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // per-frame style hook strips the taskbar button within the first
         // frames, so at most a sub-100ms flash remains.
         .with_visible(true)
-        .with_mouse_passthrough(geom.map(|g| g.click).unwrap_or(false))
+        // winit's own passthrough is deliberately NOT used: applying it pairs
+        // WS_EX_LAYERED with WS_EX_TRANSPARENT and that combination can blank
+        // the GL surface at startup. The style hook's WM_NCHITTEST subclass
+        // implements click-through instead (see win_taskbar).
+        .with_mouse_passthrough(false)
         .with_window_level(if geom.map(|g| g.topmost).unwrap_or(true) {
             egui::WindowLevel::AlwaysOnTop
         } else {
