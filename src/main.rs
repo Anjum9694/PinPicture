@@ -484,7 +484,7 @@ struct PinApp {
     click_through: bool,
     locked: bool,
     shown: bool,
-    movedrag: Option<((f32, f32), Pos2)>,
+    warm_until: f64,    movedrag: Option<((f32, f32), Pos2)>,
     sizdrag: Option<((f32, f32), Pos2, Vec2)>,
     cfg_key: Option<String>,
     anno_tool: u8,
@@ -557,6 +557,7 @@ impl PinApp {
 
             locked: geom.map(|g| g.lock).unwrap_or(false),
             shown: false,
+            warm_until: -1.0,
             movedrag: None,
             sizdrag: None,
             cfg_key: None,
@@ -824,7 +825,10 @@ mod win_taskbar {
         fn DwmSetWindowAttribute(hwnd: HWND, attr: u32, val: *const u32, len: u32) -> i32;
     }
 
-    extern "system" fn each(hwnd: HWND, _lparam: isize) -> i32 {
+    const WS_EX_TRANSPARENT: isize = 0x0020;
+
+    extern "system" fn each(hwnd: HWND, lparam: isize) -> i32 {
+        let want_ct = lparam != 0;
         let mut pid: u32 = 0;
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
         // Filter by our title prefix: the tray helper (untitled) and the GL/IME
@@ -845,7 +849,16 @@ mod win_taskbar {
             // 0x00040000 doubles as WS_EX_APPWINDOW, which the shell honours
             // EVEN for tool windows — winit sets it, and it FORCES a taskbar
             // button (that's the one we kept seeing). Clear it, set tool-window.
-            let want = (ex & !0x0004_0000) | WS_EX_TOOLWINDOW;
+            // also own WS_EX_TRANSPARENT: winit only applies the builder's
+            // passthrough once on the hidden window and our write can clobber
+            // it, and eframe never re-sends an unchanged value — click-through
+            // must survive startup, so the style hook keeps the bit itself
+            let mut want = (ex & !0x0004_0000) | WS_EX_TOOLWINDOW;
+            if want_ct {
+                want |= WS_EX_TRANSPARENT;
+            } else {
+                want &= !WS_EX_TRANSPARENT;
+            }
             if ex != want {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
                 SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0,
@@ -859,15 +872,15 @@ mod win_taskbar {
         0 // stop: the titled top-level window of this (one-window) process
     }
 
-    /// Returns true once the style has been applied (call every frame until so).
-    pub fn hide_from_taskbar() -> bool {
-        let r = unsafe { EnumWindows(each, 0) };
+    /// Returns true once the style (incl. the click-through bit) is applied.
+    pub fn hide_from_taskbar(click_through: bool) -> bool {
+        let r = unsafe { EnumWindows(each, click_through as isize) };
         r == 0
     }
 }
 #[cfg(not(windows))]
 mod win_taskbar {
-    pub fn hide_from_taskbar() -> bool {
+    pub fn hide_from_taskbar(_click_through: bool) -> bool {
         true
     }
 }
@@ -916,13 +929,23 @@ impl eframe::App for PinApp {
         // frame (not one-shot): the styled HWND can be replaced shortly after
         // startup, and a one-shot hook races that and leaves the final window
         // with a taskbar button (cost: one EnumWindows pass, ~µs).
-        if win_taskbar::hide_from_taskbar() {
+        if win_taskbar::hide_from_taskbar(self.click_through) {
             // styled first, shown second: a window that is never visible
             // without the tool-window bit cannot flash a taskbar entry
             if !self.shown {
                 self.shown = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             }
+        }
+
+        // static pictures produce no animation ticks: pump the redraw for a
+        // short while after startup so the first real frame presents after
+        // the window becomes visible even if nothing ever touches the mouse
+        let tnow = ctx.input(|i| i.time);
+        if self.warm_until < 0.0 {
+            self.warm_until = tnow + 1.5;
+        } else if tnow < self.warm_until {
+            ctx.request_repaint();
         }
 
         // idle poll keeps tray responsive
@@ -1228,7 +1251,7 @@ impl eframe::App for PinApp {
                         .corner_radius(10.0)
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("PinPicture v 1.9.3 (Rust port)").size(18.0));
+                            ui.label(egui::RichText::new("PinPicture v 1.9.4 (Rust port)").size(18.0));
                             ui.label("Pin any picture to the desktop");
                             ui.label("Original: vhanla — https://github.com/vhanla/PinPicture");
                             ui.label("Right-click picture for the menu · drag with the bar · Ctrl+wheel zoom");
