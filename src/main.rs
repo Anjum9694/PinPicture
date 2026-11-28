@@ -153,15 +153,33 @@ struct PinImage {
 struct StrokeRec {
     tool: u8, // 1 = pen, 2 = highlighter
     width: f32,
+    color: Color32,
     pts: Vec<(f32, f32)>,
 }
 
-fn stroke_color(tool: u8) -> Color32 {
+fn default_tool_color(tool: u8) -> Color32 {
     if tool == 2 {
-        Color32::from_rgba_unmultiplied(255, 235, 59, 110) // classic highlighter yellow
+        Color32::from_rgb(255, 235, 59) // classic highlighter yellow
     } else {
-        Color32::from_rgba_unmultiplied(20, 20, 20, 255)
+        Color32::from_rgb(20, 20, 20)
     }
+}
+
+/// strokes file colors are plain 6-digit RRGGBB hex (highlighter alpha is
+/// applied per tool at ink time)
+fn color_hex(c: Color32) -> String {
+    let a = c.to_array();
+    format!("{:02X}{:02X}{:02X}", a[0], a[1], a[2])
+}
+
+fn parse_hex_color(s: &str) -> Option<Color32> {
+    if s.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+    Some(Color32::from_rgb(r, g, b))
 }
 
 /// Strokes live in anno_<fnv1a64(path)>.strokes next to the exe. The picture
@@ -183,13 +201,22 @@ fn load_strokes(key: &str) -> Vec<StrokeRec> {
     let mut out = Vec::new();
     for line in text.lines() {
         let mut it = line.split('|');
-        let (Some(t), Some(w), Some(pts)) = (it.next(), it.next(), it.next()) else { continue };
+        let (Some(t), Some(w), Some(f3)) = (it.next(), it.next(), it.next()) else { continue };
         let tool = match t {
             "P" => 1u8,
             "H" => 2u8,
             _ => continue,
         };
         let Ok(width) = w.parse::<f32>() else { continue };
+        // pre-color files put the points in field 3; current files put RRGGBB there
+        let (pts, color) = if f3.contains(',') {
+            (f3, None)
+        } else {
+            match it.next() {
+                Some(p) => (p, parse_hex_color(f3)),
+                None => continue,
+            }
+        };
         let mut v = Vec::new();
         for pair in pts.split(' ') {
             let mut xy = pair.split(',');
@@ -201,7 +228,12 @@ fn load_strokes(key: &str) -> Vec<StrokeRec> {
             }
         }
         if v.len() >= 2 {
-            out.push(StrokeRec { tool, width, pts: v });
+            out.push(StrokeRec {
+                tool,
+                width,
+                color: color.unwrap_or_else(|| default_tool_color(tool)),
+                pts: v,
+            });
         }
     }
     out
@@ -212,7 +244,7 @@ fn save_strokes(key: &str, strokes: &[StrokeRec]) {
     let mut text = String::from("# PinPicture annotations - points are 0..1 of the picture rect\n");
     for st in strokes {
         text.push_str(if st.tool == 2 { "H|" } else { "P|" });
-        text.push_str(&format!("{:.1}|", st.width));
+        text.push_str(&format!("{:.1}|{}|", st.width, color_hex(st.color)));
         let pts: Vec<String> = st.pts.iter().map(|(x, y)| format!("{:.5},{:.5}", x, y)).collect();
         text.push_str(&pts.join(" "));
         text.push('\n');
@@ -439,6 +471,8 @@ struct PinApp {
     anno_tool: u8,
     pen_w: f32,
     hl_w: f32,
+    pen_col: Color32,
+    hl_col: Color32,
     strokes: Vec<StrokeRec>,
     cur_stroke: Option<StrokeRec>,
     last_size: Option<Vec2>,
@@ -512,6 +546,12 @@ impl PinApp {
             anno_tool: cfg_get_line("tool").and_then(|v| v.parse().ok()).unwrap_or(0),
             pen_w: cfg_get_line("pen").and_then(|v| v.parse().ok()).unwrap_or(2.5),
             hl_w: cfg_get_line("hl").and_then(|v| v.parse().ok()).unwrap_or(14.0),
+            pen_col: cfg_get_line("penc")
+                .and_then(|v| parse_hex_color(&v))
+                .unwrap_or_else(|| Color32::from_rgb(20, 20, 20)),
+            hl_col: cfg_get_line("hlc")
+                .and_then(|v| parse_hex_color(&v))
+                .unwrap_or_else(|| Color32::from_rgb(255, 235, 59)),
             strokes: Vec::new(),
             cur_stroke: None,
             last_size: None,
@@ -884,9 +924,16 @@ impl eframe::App for PinApp {
                 // ---- annotation ink takes the drag when a tool is armed ----
                 if resp.drag_started() && self.anno_tool != 0 && self.image.is_some() {
                     if let Some(pp) = resp.interact_pointer_pos() {
+                        let color = if self.anno_tool == 2 {
+                            let a = self.hl_col.to_array();
+                            Color32::from_rgba_unmultiplied(a[0], a[1], a[2], 110)
+                        } else {
+                            self.pen_col
+                        };
                         self.cur_stroke = Some(StrokeRec {
                             tool: self.anno_tool,
                             width: if self.anno_tool == 2 { self.hl_w } else { self.pen_w },
+                            color,
                             pts: vec![self.unproject(rect, pp)],
                         });
                     }
@@ -1146,7 +1193,7 @@ impl eframe::App for PinApp {
                         .corner_radius(10.0)
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("PinPicture v 1.7 (Rust port)").size(18.0));
+                            ui.label(egui::RichText::new("PinPicture v 1.8 (Rust port)").size(18.0));
                             ui.label("Pin any picture to the desktop");
                             ui.label("Original: vhanla — https://github.com/vhanla/PinPicture");
                             ui.label("Right-click picture for the menu · drag with the bar · Ctrl+wheel zoom");
@@ -1228,6 +1275,24 @@ impl PinApp {
                 self.hl_w = hlw;
                 cfg_set_line("hl", &format!("{:.1}", hlw));
             }
+            ui.horizontal(|ui| {
+                ui.label("Pen color");
+                let a = self.pen_col.to_array();
+                let mut rgb = [a[0], a[1], a[2]];
+                if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                    self.pen_col = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                    cfg_set_line("penc", &color_hex(self.pen_col));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Highlight color");
+                let a = self.hl_col.to_array();
+                let mut rgb = [a[0], a[1], a[2]];
+                if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+                    self.hl_col = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                    cfg_set_line("hlc", &color_hex(self.hl_col));
+                }
+            });
             if ui.button("Undo stroke").clicked() {
                 if !self.strokes.is_empty() {
                     self.strokes.pop();
@@ -1433,7 +1498,7 @@ impl PinApp {
             let w = (st.width * self.zoom * k).max(0.5);
             if st.pts.len() < 2 {
                 if let Some(&(fx, fy)) = st.pts.first() {
-                    ui.painter().circle_filled(project(fx, fy), w * 0.5, stroke_color(st.tool));
+                    ui.painter().circle_filled(project(fx, fy), w * 0.5, st.color);
                 }
                 return;
             }
@@ -1441,7 +1506,7 @@ impl PinApp {
             // open polyline stroked with the tool color/width (0.37: PathShape::line)
             ui.painter().add(egui::epaint::PathShape::line(
                 pts,
-                egui::Stroke::new(w, stroke_color(st.tool)),
+                egui::Stroke::new(w, st.color),
             ));
         };
         for st in &self.strokes {
