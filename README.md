@@ -16,11 +16,14 @@ Use it as a reference while designing, painting or drawing, or as a click-throug
 
 ## Picture formats
 
-| | Supported | | Planned |
-|---|---|---|---|
-| [x] BMP | [x] GIF (animated) | [ ] SVG | [ ] FLIF |
-| [x] JPEG | [x] PNG | | |
-| [x] TIFF | [x] WEBP | | |
+- [x] BMP
+- [x] JPEG
+- [x] TIFF
+- [x] GIF (animated)
+- [x] PNG
+- [x] WEBP
+- [ ] SVG
+- [ ] FLIF
 
 ## Features
 
