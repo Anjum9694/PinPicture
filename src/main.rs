@@ -169,6 +169,9 @@ struct StrokeRec {
     pts: Vec<(f32, f32)>,
 }
 
+/// highlighter ink is translucent by design so text shows through
+const HL_ALPHA: u8 = 110;
+
 fn default_tool_color(tool: u8) -> Color32 {
     if tool == 2 {
         Color32::from_rgb(255, 235, 59) // classic highlighter yellow
@@ -240,12 +243,14 @@ fn load_strokes(key: &str) -> Vec<StrokeRec> {
             }
         }
         if v.len() >= 2 {
-            out.push(StrokeRec {
-                tool,
-                width,
-                color: color.unwrap_or_else(|| default_tool_color(tool)),
-                pts: v,
-            });
+            let mut color = color.unwrap_or_else(|| default_tool_color(tool));
+            if tool == 2 {
+                // the strokes file stores plain RGB; the highlighter's
+                // see-through alpha is a property of the tool, re-apply it
+                let a = color.to_array();
+                color = Color32::from_rgba_unmultiplied(a[0], a[1], a[2], HL_ALPHA);
+            }
+            out.push(StrokeRec { tool, width, color, pts: v });
         }
     }
     out
@@ -691,6 +696,12 @@ impl PinApp {
     /// Unpin the current picture: the window stays, empty, with the button
     /// bar up so a new picture can be picked. The file on disk is untouched.
     fn remove_image(&mut self, ctx: &egui::Context) {
+        // the selection is gone, so its annotation file goes with it
+        if let Some(k) = self.cfg_key.as_deref() {
+            if let Some(p) = anno_path(k) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
         self.file = None;
         self.image = None;
         self.strokes = Vec::new();
@@ -959,7 +970,7 @@ impl eframe::App for PinApp {
                     if let Some(pp) = resp.interact_pointer_pos() {
                         let color = if self.anno_tool == 2 {
                             let a = self.hl_col.to_array();
-                            Color32::from_rgba_unmultiplied(a[0], a[1], a[2], 110)
+                            Color32::from_rgba_unmultiplied(a[0], a[1], a[2], HL_ALPHA)
                         } else {
                             self.pen_col
                         };
@@ -1226,7 +1237,7 @@ impl eframe::App for PinApp {
                         .corner_radius(10.0)
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("PinPicture v 1.9 (Rust port)").size(18.0));
+                            ui.label(egui::RichText::new("PinPicture v 1.9.1 (Rust port)").size(18.0));
                             ui.label("Pin any picture to the desktop");
                             ui.label("Original: vhanla — https://github.com/vhanla/PinPicture");
                             ui.label("Right-click picture for the menu · drag with the bar · Ctrl+wheel zoom");
