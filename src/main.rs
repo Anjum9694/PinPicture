@@ -482,10 +482,8 @@ struct PinApp {
     // window flags (authoritative copy lives in `flags`)
     topmost: bool,
     click_through: bool,
-    prev_focused: bool,
     locked: bool,
     shown: bool,
-    focus_armed: bool,
     movedrag: Option<((f32, f32), Pos2)>,
     sizdrag: Option<((f32, f32), Pos2, Vec2)>,
     cfg_key: Option<String>,
@@ -554,13 +552,11 @@ impl PinApp {
             opacity: 1.0,
             topmost: geom.map(|g| g.topmost).unwrap_or(true),
             click_through: geom.map(|g| g.click).unwrap_or(false),
-            prev_focused: true,
             bar_top: true,
             bar_visible: false,
 
             locked: geom.map(|g| g.lock).unwrap_or(false),
             shown: false,
-            focus_armed: false,
             movedrag: None,
             sizdrag: None,
             cfg_key: None,
@@ -889,27 +885,20 @@ impl eframe::App for PinApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
-        // sync window flags (tray thread is authoritative)
-        {
+        // sync window flags (tray thread is authoritative); a change seen
+        // here came from the tray menu, so persist it too
+        let flags_changed = {
             let f = self.flags.lock().unwrap();
+            let changed = self.topmost != f.topmost || self.click_through != f.click_through;
             self.topmost = f.topmost;
             self.click_through = f.click_through;
+            changed
+        };
+        if flags_changed && !self.movedrag.is_some() && !self.sizdrag.is_some() {
+            self.save_now();
         }
 
-        // restore click response when the window regains focus (like the
-        // original: alt-tab back to it to make it clickable again)
-        let focused = ctx.input(|i| i.focused);
-        if focused {
-            // NOTE: the first-ever focus (window just shown) must NOT count as
-            // an "alt-tabbed back" — that would instantly undo a click-through
-            // restored from the cfg file. Arm the feature only after it.
-            if !self.prev_focused && self.click_through && self.focus_armed {
-                self.flags.lock().unwrap().click_through = false;
-                self.click_through = false;
-            }
-            self.focus_armed = true;
-        }
-        self.prev_focused = focused;
+
 
         ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(self.click_through));
         ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if self.topmost {
@@ -1239,7 +1228,7 @@ impl eframe::App for PinApp {
                         .corner_radius(10.0)
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("PinPicture v 1.9.2 (Rust port)").size(18.0));
+                            ui.label(egui::RichText::new("PinPicture v 1.9.3 (Rust port)").size(18.0));
                             ui.label("Pin any picture to the desktop");
                             ui.label("Original: vhanla — https://github.com/vhanla/PinPicture");
                             ui.label("Right-click picture for the menu · drag with the bar · Ctrl+wheel zoom");
