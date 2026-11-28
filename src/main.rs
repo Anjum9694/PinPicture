@@ -181,9 +181,11 @@ fn default_tool_color(tool: u8) -> Color32 {
 }
 
 /// strokes file colors are plain 6-digit RRGGBB hex (highlighter alpha is
-/// applied per tool at ink time)
+/// applied per tool at ink time). Color32 stores PREMULTIPLIED sRGBA, so the
+/// unmultiplied form is the one that round-trips — to_array() would save the
+/// alpha-baked color and darken the highlight on every reload.
 fn color_hex(c: Color32) -> String {
-    let a = c.to_array();
+    let a = c.to_srgba_unmultiplied();
     format!("{:02X}{:02X}{:02X}", a[0], a[1], a[2])
 }
 
@@ -1237,7 +1239,7 @@ impl eframe::App for PinApp {
                         .corner_radius(10.0)
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("PinPicture v 1.9.1 (Rust port)").size(18.0));
+                            ui.label(egui::RichText::new("PinPicture v 1.9.2 (Rust port)").size(18.0));
                             ui.label("Pin any picture to the desktop");
                             ui.label("Original: vhanla — https://github.com/vhanla/PinPicture");
                             ui.label("Right-click picture for the menu · drag with the bar · Ctrl+wheel zoom");
