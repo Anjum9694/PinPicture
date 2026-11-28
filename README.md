@@ -40,7 +40,7 @@ These are the following picture formats currently supported:
 - [ ] Keep picture on all Virtual Desktops
 - [ ] Attach to window (visible only when you are working on a specific window)
 - [x] Zoom and "crop" content
-- [x] Annotate: pen & highlighter right on the pin, adjustable thickness, undo/clear — strokes are stored next to the exe (one `.strokes` file per picture), the image file on disk is never modified, and marks ride the picture's zoom/pan/rotation and survive reboots
+- [x] Annotate: pen & highlighter right on the pin, adjustable thickness **and color (built-in color picker)**, undo/clear — strokes are stored next to the exe (one `.strokes` file per picture), the image file on disk is never modified, and marks ride the picture's zoom/pan/rotation and survive reboots
 - [x] System-tray icon per pin (double-click brings the pin back on top; right-click → Hide/Show picture, Toggle Topmost, Toggle Click-through, Exit) — there is no taskbar button at all
 - [x] Remembers the position, size and topmost of each picture across reboots (`PinPicture.cfg` next to the exe; a bare launch — e.g. auto-start — reopens your last pin at its spot)
 - [x] Multiple pictures at once (the Open dialog accepts multi-selection; each extra picture opens its own pin window)
