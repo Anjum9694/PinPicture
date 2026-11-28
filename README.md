@@ -1,84 +1,85 @@
-﻿# PinPicture
+# PinPicture
 
-A Windows desktop utility to pin any picture to the desktop, floating, topmost, clickthrough, animated and transparent pictures supported.
+A Windows desktop utility that pins any picture on top of everything — floating, topmost, click-through, animated and transparent pictures supported.
 
-This simple tool allows you to pin any picture to the desktop (topmost), it might help you to use as a guide for designing and using them as reference, might be to paint, draw over (clickthrough), etc.
+Use it as a reference while designing, painting or drawing, or as a click-through overlay (e.g. for modelling 3D assets).
 
 ![snap01](https://raw.githubusercontent.com/vhanla/PinPicture/main/gitassets/snap01.png)
 
-> **v1.3–v1.7 — Rust port.** The app is now a small native Rust program (eframe/egui, no runtime
-> dependencies). The original Delphi / FireMonkey-Skia version lives upstream ([vhanla/PinPicture](https://github.com/vhanla/PinPicture)) and in this repo's git history,
-> The binary is not committed to the tree — grab it from the [Releases page](https://github.com/Anjum9694/PinPicture/releases) or build it yourself (see **BUILD** below).
-> Each pinned picture is its own light process, so several pins can run side by side.
-> Pins have **no taskbar button** — they sit on the desktop like desktop items; each pin's only
-> handle in the taskbar area is its tray icon.
+> **Rust port.** PinPicture is now a single small native executable (eframe/egui) with no runtime
+> dependencies — download it from the [Releases page](https://github.com/Anjum9694/PinPicture/releases)
+> or [build it yourself](#build). The original Delphi / FireMonkey version lives upstream at
+> [vhanla/PinPicture](https://github.com/vhanla/PinPicture).
+>
+> Each pin is its own light process and has **no taskbar button** — pins sit on the desktop like
+> desktop items, and every pin is managed through its tray icon.
 
-These are the following picture formats currently supported:
+## Picture formats
 
-- [x] BMP
-- [x] JPEG
-- [x] TIFF
-- [x] GIF (animated)
-- [x] PNG
-- [x] WEBP
-- [ ] FLIF
-- [ ] SVG
+| | Supported | | Planned |
+|---|---|---|---|
+| [x] BMP | [x] GIF (animated) | [ ] SVG | [ ] FLIF |
+| [x] JPEG | [x] PNG | | |
+| [x] TIFF | [x] WEBP | | |
 
-## Features:
+## Features
 
 - [x] Pin (a.k.a. TopMost)
-- [x] Clickthrough (sticky — remembered across reboots; turns on about a second after the window opens - deliberate, it is what keeps the picture from rendering blank. To click a click-through pin again, right-click its tray icon → Toggle Click-through)
-- [x] Alpha transparency level adjuster
-- [x] Resizeable from any edge or corner (invisible grips; drag the picture anywhere to move it — right-click → "Lock Position" to hold it in place)
-- [x] Rotatable
-- [x] Flip (horizontal/vertical)
+- [x] Click-through — click and drag what's underneath the picture
+- [x] Alpha transparency adjuster
+- [x] Zoom (content stays crisp; zoom in to inspect, zoom out to fit)
+- [x] Resize from any edge or corner, move by dragging the picture, and **Lock Position** to hold a pin in place
+- [x] Rotate, including 3D rotation (X / Y / Z) with horizontal & vertical flips
+- [x] Annotate: pen & highlighter drawn right on the pin — adjustable thickness and colour, undo / clear
+- [x] Multiple pictures at once — multi-select in the Open dialog; each extra picture opens its own pin window
+- [x] Remembers every pin: position, size, topmost, click-through and lock survive reboots (`PinPicture.cfg` beside the exe), and a bare launch reopens your last pin
+- [x] Auto start on Windows logon
+- [x] System-tray icon per pin
 - [ ] Color picker (for itself only)
-- [x] 3D rotation included
 - [ ] Slideshow
 - [ ] Tabbed (selectable pictures)
 - [ ] Follow mouse
-- [ ] Keep picture on all Virtual Desktops
+- [ ] Keep picture on all virtual desktops
 - [ ] Attach to window (visible only when you are working on a specific window)
-- [x] Zoom and "crop" content
-- [x] Annotate: pen & highlighter right on the pin, adjustable thickness **and color (built-in color picker)**, undo/clear — strokes are stored next to the exe (one `.strokes` file per picture), the image file on disk is never modified, and marks ride the picture's zoom/pan/rotation and survive reboots
-- [x] System-tray icon per pin (double-click brings the pin back on top; right-click → Hide/Show picture, Toggle Topmost, Toggle Click-through, Exit) — there is no taskbar button at all
-- [x] Remembers the position, size and topmost of each picture across reboots (`PinPicture.cfg` next to the exe; a bare launch — e.g. auto-start — reopens your last pin at its spot, and skips opening entirely if you removed the selection)
-- [x] Multiple pictures at once (the Open dialog accepts multi-selection; each extra picture opens its own pin window)
-- [x] Auto start on Windows logon ("Auto Start" checkbox in the settings panel, stored in the HKCU Run key)
-- [ ] Control panel accessible from the system tray icon
-- [ ] Color picker system wide also included
-- [ ] Rulers and guides included
 
-## USAGE:
+Annotations never touch the image file on disk: strokes are stored in a small file beside the
+executable (one per picture) and ride the picture's zoom, pan and rotation.
 
-To zoom picture, press Ctrl key then the mouse wheel (or pinch). Once a picture is loaded the button bar hides itself — **right-click anywhere on the picture** for the full menu (Open, Zoom, Rotate X/Y/Z + flips, Alpha, Topmost, Click-through, Button bar, Lock Position, Auto Start, Remove image, About, Close). Annotate from the right-click menu: pick Pen or Highlight, drag on the picture to ink, set widths there, Undo stroke / Clear annotations anytime. **Remove image** unpins the picture (the file on disk is never touched — it just isn't selected anymore): the window drops back to the empty state with the button bar up so you can Open another, and since nothing is selected anymore an Auto Start launch at the next logon has nothing to reopen and quietly skips opening a window. Double-click the picture to bring the bar back. Drag the picture anywhere to move the pin; resize from any edge or corner (invisible grips — the cursor changes there); no red dot, no window border, no taskbar button — each pin is a desktop item whose only handle in the taskbar area is its tray icon.
+## Usage
 
-To pin several pictures at once, hold Ctrl/Shift in the Open dialog and select them: the first one loads into the current window, every other one opens in a new pin window (cascaded). Each window has its own alpha, rotation and clickthrough settings; closing a window closes only that picture.
+- **Right-click the picture** for the full menu: Open, Zoom, Rotate (X/Y/Z + flips), Alpha, Annotate, Topmost, Click-through, Button bar, Lock Position, Auto Start, Remove image, About, Close.
+- The button bar hides itself once a picture is loaded; **double-click the picture** to bring it back. With no picture loaded, the bar is shown — Open from there too.
+- **Zoom:** Ctrl + mouse wheel (or pinch).
+- **Move:** drag the picture anywhere. **Resize:** grab any edge or corner — the grips are invisible, but the cursor changes there.
+- **Annotate:** pick *Pen* or *Highlighter* in the Annotate submenu and drag on the picture; widths, colours, Undo and Clear live in the same menu.
+- **Remove image** unpins the picture without touching the file — the window returns to its empty state so you can open another.
+- **Tray icon:** double-click brings the pin back on top; right-click gives *Hide / Show picture*, *Toggle Topmost*, *Toggle Click-through* and *Exit*.
+- **Command line / Open with:**
 
-A pin is a desktop item, not an app window: no taskbar button, no borders. Its tray icon is the handle — double-click to bring it back on top, right-click for its menu.
+  ```
+  PinPicture.exe --file C:\path\picture.png --x 100 --y 100
+  ```
 
-You can also start a pin from the command line (or via `Open with`):
+Using it as a click-through overlay guide for 3D modelling:
 
-```
-PinPicture.exe --file C:\path\picture.png --x 100 --y 100
-```
+![snap02](https://raw.githubusercontent.com/vhanla/PinPicture/main/gitassets/snap02.png)
 
-e.g. Using as an overlay clickthrough guide for modeling 3d assets:
-![snap01](https://raw.githubusercontent.com/vhanla/PinPicture/main/gitassets/snap02.png)
-
-## BUILD (Rust version):
+## Build
 
 ```
 cargo build --release
 ```
 
-The result is `target\release\PinPicture.exe` (Windows x64, ~8 MB, static). Auto Start (the checkbox in the settings panel) registers the exe under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Everything stays portable: state is stored in `PinPicture.cfg` right next to the exe, and each picture's annotations in an `anno_<hash>.strokes` file next to the exe too (the picture file itself is never touched).
+Produces `target\release\PinPicture.exe` (Windows x64, ~8 MB, statically linked — no installers, no
+runtime). Everything stays portable: settings live in `PinPicture.cfg` beside the exe, and each
+picture's annotations in an `anno_*.strokes` file beside it as well. *Auto start* registers the exe
+in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
-## KNOWN BUGS (original Delphi/FMX version):
+## Legacy notes (original Delphi/FireMonkey version)
 
-- It is included effects features, like hue, brightness, blur, and more, but they're disabled since they consume a lot of memory.
-- Sometimes, going back to clickable mode after rotating in 3d mode, the trackbars don't use the original coordinates.
+- Effects (hue, brightness, blur, …) existed but were disabled — they consumed a lot of memory.
+- After rotating in 3D mode, the effect trackbars could lose their original coordinates.
 
-## SUPPORT:
+## Support
 
-If you find this tool useful, and want me to continue its support, I'd appreciate your support.
+If you find this tool useful and want its development to continue, your support is appreciated.
