@@ -27,7 +27,7 @@ These are the following picture formats currently supported:
 ## Features:
 
 - [x] Pin (a.k.a. TopMost)
-- [x] Clickthrough (restore click response on window activate a.k.a. alt-tab to it)
+- [x] Clickthrough (sticky — remembered across reboots; to click a click-through pin again, right-click its tray icon → Toggle Click-through)
 - [x] Alpha transparency level adjuster
 - [x] Resizeable from any edge or corner (invisible grips; drag the picture anywhere to move it — right-click → "Lock Position" to hold it in place)
 - [x] Rotatable
