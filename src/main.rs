@@ -853,7 +853,12 @@ mod win_taskbar {
             // passthrough once on the hidden window and our write can clobber
             // it, and eframe never re-sends an unchanged value — click-through
             // must survive startup, so the style hook keeps the bit itself
-            let mut want = (ex & !0x0004_0000) | WS_EX_TOOLWINDOW;
+            // ...and never keep WS_EX_LAYERED: winit adds it together with
+            // WS_EX_TRANSPARENT when applying mouse passthrough, and a GL
+            // window under plain LWA layered redirection can present an empty
+            // surface (the "blank pin until you toggle click-through" bug).
+            // Hit-test pass-through works with WS_EX_TRANSPARENT alone.
+            let mut want = (ex & !0x0004_0000 & !0x0008_0000) | WS_EX_TOOLWINDOW;
             if want_ct {
                 want |= WS_EX_TRANSPARENT;
             } else {
@@ -929,13 +934,9 @@ impl eframe::App for PinApp {
         // frame (not one-shot): the styled HWND can be replaced shortly after
         // startup, and a one-shot hook races that and leaves the final window
         // with a taskbar button (cost: one EnumWindows pass, ~µs).
-        if win_taskbar::hide_from_taskbar(self.click_through) {
-            // styled first, shown second: a window that is never visible
-            // without the tool-window bit cannot flash a taskbar entry
-            if !self.shown {
-                self.shown = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            }
+        win_taskbar::hide_from_taskbar(self.click_through);
+        if !self.shown {
+            self.shown = true;
         }
 
         // static pictures produce no animation ticks: pump the redraw for a
@@ -943,7 +944,7 @@ impl eframe::App for PinApp {
         // the window becomes visible even if nothing ever touches the mouse
         let tnow = ctx.input(|i| i.time);
         if self.warm_until < 0.0 {
-            self.warm_until = tnow + 1.5;
+            self.warm_until = tnow + 3.0;
         } else if tnow < self.warm_until {
             ctx.request_repaint();
         }
@@ -1251,7 +1252,7 @@ impl eframe::App for PinApp {
                         .corner_radius(10.0)
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("PinPicture v 1.9.4 (Rust port)").size(18.0));
+                            ui.label(egui::RichText::new("PinPicture v 1.9.5 (Rust port)").size(18.0));
                             ui.label("Pin any picture to the desktop");
                             ui.label("Original: vhanla — https://github.com/vhanla/PinPicture");
                             ui.label("Right-click picture for the menu · drag with the bar · Ctrl+wheel zoom");
@@ -1683,7 +1684,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_inner_size([geom.map_or(640.0, |g| g.w), geom.map_or(480.0, |g| g.h)])
         .with_transparent(true)
         .with_decorations(false)
-        .with_visible(false)
+        // NOTE: deliberately NOT with_visible(false): deferred showing (the
+        // old no-flash trick) could leave the GL surface unpresented until an
+        // unrelated window event kicked it (the "blank until I toggle
+        // click-through" bug). A standard visible start always paints; the
+        // per-frame style hook strips the taskbar button within the first
+        // frames, so at most a sub-100ms flash remains.
+        .with_visible(true)
         .with_mouse_passthrough(geom.map(|g| g.click).unwrap_or(false))
         .with_window_level(if geom.map(|g| g.topmost).unwrap_or(true) {
             egui::WindowLevel::AlwaysOnTop
