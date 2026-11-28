@@ -135,6 +135,18 @@ fn cfg_write(key: &str, g: SavedGeom, as_last: bool) {
     let _ = std::fs::write(path, lines.join("\n") + "\n");
 }
 
+/// Drop the remembered selection ("Remove image"): an auto-start launch at
+/// the next logon then has nothing to pin and quietly exits. Geometry and
+/// strokes of the un-pinned picture stay in the cfg for its next appearance.
+fn cfg_clear_last() {
+    let Some(path) = cfg_path() else { return };
+    let lines: Vec<String> = read_cfg_lines()
+        .into_iter()
+        .filter(|l| !l.starts_with("last="))
+        .collect();
+    let _ = std::fs::write(path, lines.join("\n") + "\n");
+}
+
 struct FrameImg {
     img: egui::ColorImage,
     dur: Duration,
@@ -382,7 +394,7 @@ fn autostart_set(enable: bool) -> Result<(), String> {
     if enable {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let (k, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
-        k.set_value(RUN_NAME, &format!("\"{}\"", exe.display())).map_err(|e| e.to_string())
+        k.set_value(RUN_NAME, &format!("\"{}\" --startup", exe.display())).map_err(|e| e.to_string())
     } else {
         if let Ok(k) = hkcu.open_subkey(RUN_KEY) {
             let _ = k.delete_value(RUN_NAME);
@@ -397,6 +409,7 @@ fn autostart_set(enable: bool) -> Result<(), String> {
 #[derive(Default)]
 struct Args {
     file: Option<PathBuf>,
+    startup: bool,
     x: Option<f32>,
     y: Option<f32>,
     rz: Option<f32>,
@@ -411,6 +424,7 @@ fn parse_args() -> Args {
             "--x" => a.x = it.next().and_then(|v| v.parse().ok()),
             "--y" => a.y = it.next().and_then(|v| v.parse().ok()),
             "--rz" => a.rz = it.next().and_then(|v| v.parse().ok()),
+            "--startup" => a.startup = true,
             other => {
                 let cand = PathBuf::from(other);
                 if a.file.is_none() && cand.is_file() {
@@ -671,6 +685,25 @@ impl PinApp {
                 SavedGeom { x: o.x, y: o.y, w: sz.x, h: sz.y, topmost: top, click: ct, lock: self.locked },
                 true,
             );
+        }
+    }
+
+    /// Unpin the current picture: the window stays, empty, with the button
+    /// bar up so a new picture can be picked. The file on disk is untouched.
+    fn remove_image(&mut self, ctx: &egui::Context) {
+        self.file = None;
+        self.image = None;
+        self.strokes = Vec::new();
+        self.cur_stroke = None;
+        self.cfg_key = None;
+        self.bar_visible = true;
+        self.anno_tool = 0;
+        self.zoom = 1.0;
+        self.pan = Vec2::ZERO;
+        cfg_clear_last();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title("PinPicture".to_owned()));
+        if let Some(t) = self._tray.as_mut() {
+            let _ = t.set_tooltip(Some("PinPicture".to_owned()));
         }
     }
 
@@ -1193,7 +1226,7 @@ impl eframe::App for PinApp {
                         .corner_radius(10.0)
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("PinPicture v 1.8 (Rust port)").size(18.0));
+                            ui.label(egui::RichText::new("PinPicture v 1.9 (Rust port)").size(18.0));
                             ui.label("Pin any picture to the desktop");
                             ui.label("Original: vhanla — https://github.com/vhanla/PinPicture");
                             ui.label("Right-click picture for the menu · drag with the bar · Ctrl+wheel zoom");
@@ -1330,6 +1363,11 @@ impl PinApp {
         }
         if let Some(err) = &self.autostart_err {
             ui.colored_label(Color32::LIGHT_RED, err);
+        }
+        if self.image.is_some() && ui.button("Remove image").clicked() {
+            let c = ui.ctx().clone();
+            self.remove_image(&c);
+            ui.close();
         }
         ui.separator();
         if ui.button("About…").clicked() {
@@ -1596,6 +1634,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(last) = cfg_last() {
             args.file = Some(std::path::PathBuf::from(last));
         }
+    }
+    // "Remove image" cleared the selection: an auto-start launch (the Run key
+    // passes --startup) with nothing selected does not open a window at all.
+    if args.startup && args.file.is_none() {
+        return Ok(());
+    }
+    // upgrade a Run value left by an older build so it carries --startup
+    if !args.startup && autostart_get() {
+        let _ = autostart_set(true);
     }
     let geom = args
         .file
