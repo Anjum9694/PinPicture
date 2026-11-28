@@ -1,4 +1,4 @@
-﻿# PinPicture
+# PinPicture
 
 A Windows desktop utility to pin any picture to the desktop, floating, topmost, clickthrough, animated and transparent pictures supported.
 
@@ -6,7 +6,7 @@ This simple tool allows you to pin any picture to the desktop (topmost), it migh
 
 ![snap01](https://raw.githubusercontent.com/vhanla/PinPicture/main/gitassets/snap01.png)
 
-> **v1.3–v1.6 — Rust port.** The app is now a small native Rust program (eframe/egui, no runtime
+> **v1.3–v1.7 — Rust port.** The app is now a small native Rust program (eframe/egui, no runtime
 > dependencies). The original Delphi / FireMonkey-Skia version lives upstream ([vhanla/PinPicture](https://github.com/vhanla/PinPicture)) and in this repo's git history,
 > The binary is not committed to the tree — grab it from the [Releases page](https://github.com/Anjum9694/PinPicture/releases) or build it yourself (see **BUILD** below).
 > Each pinned picture is its own light process, so several pins can run side by side.
@@ -40,6 +40,7 @@ These are the following picture formats currently supported:
 - [ ] Keep picture on all Virtual Desktops
 - [ ] Attach to window (visible only when you are working on a specific window)
 - [x] Zoom and "crop" content
+- [x] Annotate: pen & highlighter right on the pin, adjustable thickness, undo/clear — strokes are stored next to the exe (one `.strokes` file per picture), the image file on disk is never modified, and marks ride the picture's zoom/pan/rotation and survive reboots
 - [x] System-tray icon per pin (double-click brings the pin back on top; right-click → Hide/Show picture, Toggle Topmost, Toggle Click-through, Exit) — there is no taskbar button at all
 - [x] Remembers the position, size and topmost of each picture across reboots (`PinPicture.cfg` next to the exe; a bare launch — e.g. auto-start — reopens your last pin at its spot)
 - [x] Multiple pictures at once (the Open dialog accepts multi-selection; each extra picture opens its own pin window)
@@ -50,7 +51,7 @@ These are the following picture formats currently supported:
 
 ## USAGE:
 
-To zoom picture, press Ctrl key then the mouse wheel (or pinch). Once a picture is loaded the button bar hides itself — **right-click anywhere on the picture** for the full menu (Open, Zoom, Rotate X/Y/Z + flips, Alpha, Topmost, Click-through, Button bar, Lock Position, Auto Start, Hide/Show, About, Close). Double-click the picture to bring the bar back. Drag the picture anywhere to move the pin; resize from any edge or corner (invisible grips — the cursor changes there); no red dot, no window border, no taskbar button — each pin is a desktop item whose only handle in the taskbar area is its tray icon.
+To zoom picture, press Ctrl key then the mouse wheel (or pinch). Once a picture is loaded the button bar hides itself — **right-click anywhere on the picture** for the full menu (Open, Zoom, Rotate X/Y/Z + flips, Alpha, Topmost, Click-through, Button bar, Lock Position, Auto Start, Hide/Show, About, Close). Annotate from the right-click menu: pick Pen or Highlight, drag on the picture to ink, set widths there, Undo stroke / Clear annotations anytime. Double-click the picture to bring the bar back. Drag the picture anywhere to move the pin; resize from any edge or corner (invisible grips — the cursor changes there); no red dot, no window border, no taskbar button — each pin is a desktop item whose only handle in the taskbar area is its tray icon.
 
 To pin several pictures at once, hold Ctrl/Shift in the Open dialog and select them: the first one loads into the current window, every other one opens in a new pin window (cascaded). Each window has its own alpha, rotation and clickthrough settings; closing a window closes only that picture.
 
@@ -71,7 +72,7 @@ e.g. Using as an overlay clickthrough guide for modeling 3d assets:
 cargo build --release
 ```
 
-The result is `target\release\PinPicture.exe` (Windows x64, ~8 MB, static). Auto Start (the checkbox in the settings panel) registers the exe under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Everything stays portable: state is stored in `PinPicture.cfg` right next to the exe.
+The result is `target\release\PinPicture.exe` (Windows x64, ~8 MB, static). Auto Start (the checkbox in the settings panel) registers the exe under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Everything stays portable: state is stored in `PinPicture.cfg` right next to the exe, and each picture's annotations in an `anno_<hash>.strokes` file next to the exe too (the picture file itself is never touched).
 
 ## KNOWN BUGS (original Delphi/FMX version):
 

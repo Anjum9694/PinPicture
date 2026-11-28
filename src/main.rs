@@ -148,6 +148,107 @@ struct PinImage {
     size_px: Vec2,
 }
 
+/// One annotation stroke; points are normalized (0..1) to the picture rect.
+#[derive(Clone)]
+struct StrokeRec {
+    tool: u8, // 1 = pen, 2 = highlighter
+    width: f32,
+    pts: Vec<(f32, f32)>,
+}
+
+fn stroke_color(tool: u8) -> Color32 {
+    if tool == 2 {
+        Color32::from_rgba_unmultiplied(255, 235, 59, 110) // classic highlighter yellow
+    } else {
+        Color32::from_rgba_unmultiplied(20, 20, 20, 255)
+    }
+}
+
+/// Strokes live in anno_<fnv1a64(path)>.strokes next to the exe. The picture
+/// file on disk is never modified.
+fn anno_path(key: &str) -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in key.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    Some(dir.join(format!("anno_{:016x}.strokes", h)))
+}
+
+fn load_strokes(key: &str) -> Vec<StrokeRec> {
+    let Some(p) = anno_path(key) else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(p) else { return Vec::new() };
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut it = line.split('|');
+        let (Some(t), Some(w), Some(pts)) = (it.next(), it.next(), it.next()) else { continue };
+        let tool = match t {
+            "P" => 1u8,
+            "H" => 2u8,
+            _ => continue,
+        };
+        let Ok(width) = w.parse::<f32>() else { continue };
+        let mut v = Vec::new();
+        for pair in pts.split(' ') {
+            let mut xy = pair.split(',');
+            if let (Some(x), Some(y)) = (
+                xy.next().and_then(|t| t.parse().ok()),
+                xy.next().and_then(|t| t.parse().ok()),
+            ) {
+                v.push((x, y));
+            }
+        }
+        if v.len() >= 2 {
+            out.push(StrokeRec { tool, width, pts: v });
+        }
+    }
+    out
+}
+
+fn save_strokes(key: &str, strokes: &[StrokeRec]) {
+    let Some(path) = anno_path(key) else { return };
+    let mut text = String::from("# PinPicture annotations - points are 0..1 of the picture rect\n");
+    for st in strokes {
+        text.push_str(if st.tool == 2 { "H|" } else { "P|" });
+        text.push_str(&format!("{:.1}|", st.width));
+        let pts: Vec<String> = st.pts.iter().map(|(x, y)| format!("{:.5},{:.5}", x, y)).collect();
+        text.push_str(&pts.join(" "));
+        text.push('\n');
+    }
+    let _ = std::fs::write(path, text);
+}
+
+/// simple global option line in PinPicture.cfg (e.g. "pen=2.5")
+fn cfg_get_line(tag: &str) -> Option<String> {
+    let pre = format!("{}=", tag);
+    for l in read_cfg_lines() {
+        if let Some(rest) = l.strip_prefix(&pre) {
+            return Some(rest.to_owned());
+        }
+    }
+    None
+}
+
+fn cfg_set_line(tag: &str, val: &str) {
+    let Some(path) = cfg_path() else { return };
+    let pre = format!("{}=", tag);
+    let line = format!("{}={}", tag, val);
+    let mut lines = read_cfg_lines();
+    let mut done = false;
+    for l in lines.iter_mut() {
+        if l.starts_with(&pre) {
+            *l = line.clone();
+            done = true;
+        }
+    }
+    if !done {
+        lines.push(line);
+    }
+    let _ = std::fs::write(path, lines.join("\n") + "\n");
+}
+
 impl PinImage {
     fn current_dur(&self) -> Duration {
         self.frames[self.cur].dur
@@ -335,6 +436,11 @@ struct PinApp {
     movedrag: Option<((f32, f32), Pos2)>,
     sizdrag: Option<((f32, f32), Pos2, Vec2)>,
     cfg_key: Option<String>,
+    anno_tool: u8,
+    pen_w: f32,
+    hl_w: f32,
+    strokes: Vec<StrokeRec>,
+    cur_stroke: Option<StrokeRec>,
     last_size: Option<Vec2>,
 
     // ui state
@@ -403,6 +509,11 @@ impl PinApp {
             movedrag: None,
             sizdrag: None,
             cfg_key: None,
+            anno_tool: cfg_get_line("tool").and_then(|v| v.parse().ok()).unwrap_or(0),
+            pen_w: cfg_get_line("pen").and_then(|v| v.parse().ok()).unwrap_or(2.5),
+            hl_w: cfg_get_line("hl").and_then(|v| v.parse().ok()).unwrap_or(14.0),
+            strokes: Vec::new(),
+            cur_stroke: None,
             last_size: None,
             settings_open: false,
             about_open: false,
@@ -420,6 +531,11 @@ impl PinApp {
         };
 
         app.cfg_key = app.file.as_ref().map(|f| f.to_string_lossy().into_owned());
+        app.strokes = app
+            .cfg_key
+            .as_deref()
+            .map(|k| load_strokes(k))
+            .unwrap_or_default();
 
         // System tray: double-click shows/hides this pin, right-click menu.
         if let Some(icon) = tray_icon_from_ico() {
@@ -539,6 +655,8 @@ impl PinApp {
         self.flip_h = false;
         self.flip_v = false;
         self.cfg_key = Some(files[0].to_string_lossy().into_owned());
+        self.cur_stroke = None;
+        self.strokes = load_strokes(&files[0].to_string_lossy());
         if let Some(g) = cfg_geom(&files[0].to_string_lossy()) {
             // this picture was pinned before: restore its remembered spot
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2 { x: g.x, y: g.y }));
@@ -758,10 +876,35 @@ impl eframe::App for PinApp {
                     ui.id().with("content"),
                     Sense::click_and_drag(),
                 );
+                if self.anno_tool != 0 {
+                    resp = resp.on_hover_cursor(egui::CursorIcon::Crosshair);
+                }
                 // drag the picture anywhere to move the pin (absolute cursor
                 // tracking: GetCursorPos delta / ppp, immune to window motion)
+                // ---- annotation ink takes the drag when a tool is armed ----
+                if resp.drag_started() && self.anno_tool != 0 && self.image.is_some() {
+                    if let Some(pp) = resp.interact_pointer_pos() {
+                        self.cur_stroke = Some(StrokeRec {
+                            tool: self.anno_tool,
+                            width: if self.anno_tool == 2 { self.hl_w } else { self.pen_w },
+                            pts: vec![self.unproject(rect, pp)],
+                        });
+                    }
+                }
+                if self.cur_stroke.is_some() && resp.dragged() {
+                    if let (Some(pp), Some(cs)) = (resp.interact_pointer_pos(), self.cur_stroke.as_ref()) {
+                        let np = self.unproject(rect, pp);
+                        let (lx, ly) = cs.pts[cs.pts.len() - 1];
+                        let far = (np.0 - lx).hypot(np.1 - ly) > 0.004;
+                        if far {
+                            if let Some(cs) = self.cur_stroke.as_mut() {
+                                cs.pts.push(np);
+                            }
+                        }
+                    }
+                }
                 if resp.drag_started() {
-                    if !self.locked {
+                    if !self.locked && self.cur_stroke.is_none() {
                         let gp = scr::cursor();
                         let op = ctx.input(|i| i.viewport().outer_rect.map(|r| r.min));
                         if let (Some(g), Some(o)) = (gp, op) {
@@ -769,7 +912,7 @@ impl eframe::App for PinApp {
                         }
                     }
                 }
-                if resp.dragged() {
+                if resp.dragged() && self.cur_stroke.is_none() {
                     if self.movedrag.is_none() && !self.locked {
                         let gp = scr::cursor();
                         let op = ctx.input(|i| i.viewport().outer_rect.map(|r| r.min));
@@ -788,11 +931,19 @@ impl eframe::App for PinApp {
                         }
                     }
                 } else if !ctx.input(|i| i.pointer.button_down(egui::PointerButton::Primary)) {
+                    if let Some(cs) = self.cur_stroke.take() {
+                        if cs.pts.len() >= 2 {
+                            self.strokes.push(cs);
+                            if let Some(key) = &self.cfg_key {
+                                save_strokes(key, &self.strokes);
+                            }
+                        }
+                    }
                     if self.movedrag.take().is_some() {
                         self.save_now();
                     }
                 }
-                if resp.double_clicked() {
+                if resp.double_clicked() && self.anno_tool == 0 {
                     self.bar_visible = !self.bar_visible;
                 }
                 let zd = ui.input(|i| i.zoom_delta());
@@ -814,6 +965,7 @@ impl eframe::App for PinApp {
                     });
                 }
                 self.draw_picture(ui, rect);
+                self.draw_strokes(ui, rect);
                 // right-click anywhere on the picture = the whole control menu
                 resp.context_menu(|ui| {
                     self.context_menu(ui);
@@ -994,10 +1146,11 @@ impl eframe::App for PinApp {
                         .corner_radius(10.0)
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("PinPicture v 1.6.4 (Rust port)").size(18.0));
+                            ui.label(egui::RichText::new("PinPicture v 1.7 (Rust port)").size(18.0));
                             ui.label("Pin any picture to the desktop");
                             ui.label("Original: vhanla — https://github.com/vhanla/PinPicture");
                             ui.label("Right-click picture for the menu · drag with the bar · Ctrl+wheel zoom");
+                            ui.label("Annotate: pen & highlighter — saved next to the exe, image untouched");
                         });
                 })
                 .response;
@@ -1055,6 +1208,46 @@ impl PinApp {
         {
             self.opacity = 1.0;
         }
+        ui.menu_button("Annotate", |ui| {
+            ui.horizontal(|ui| {
+                for (t, name) in [(0u8, "None"), (1, "Pen"), (2, "Highlight")] {
+                    if ui.selectable_label(self.anno_tool == t, name).clicked() {
+                        self.anno_tool = t;
+                        cfg_set_line("tool", &(t as u32).to_string());
+                        ui.close();
+                    }
+                }
+            });
+            let mut pw = self.pen_w;
+            if ui.add(egui::Slider::new(&mut pw, 1.0..=12.0).text("Pen width")).changed() {
+                self.pen_w = pw;
+                cfg_set_line("pen", &format!("{:.1}", pw));
+            }
+            let mut hlw = self.hl_w;
+            if ui.add(egui::Slider::new(&mut hlw, 4.0..=60.0).text("Highlight width")).changed() {
+                self.hl_w = hlw;
+                cfg_set_line("hl", &format!("{:.1}", hlw));
+            }
+            if ui.button("Undo stroke").clicked() {
+                if !self.strokes.is_empty() {
+                    self.strokes.pop();
+                    if let Some(key) = &self.cfg_key {
+                        save_strokes(key, &self.strokes);
+                    }
+                }
+            }
+            if ui.button("Clear annotations").clicked() {
+                self.strokes.clear();
+                if let Some(key) = &self.cfg_key {
+                    save_strokes(key, &self.strokes);
+                }
+            }
+            if self.anno_tool != 0 {
+                ui.label("Drag on the picture to draw.");
+            } else {
+                ui.label("Pick a tool, then drag to draw.");
+            }
+        });
         if ui.checkbox(&mut self.topmost, "Topmost").changed() {
             self.flags.lock().unwrap().topmost = self.topmost;
             self.save_now();
@@ -1127,6 +1320,137 @@ impl PinApp {
         });
     }
 
+    /// Shrink factor so a tilted picture stays inside the window (1.0 = none):
+    /// measure the projected spread of the four corners at base zoom.
+    fn rot_fit(&self, rect: Rect) -> f32 {
+        let (rx, ry, rz) = (
+            self.rot[0].to_radians(),
+            self.rot[1].to_radians(),
+            self.rot[2].to_radians(),
+        );
+        if rx.abs() + ry.abs() + rz.abs() <= 0.01 {
+            return 1.0;
+        }
+        let (sx, cx) = rx.sin_cos();
+        let (sy, cy) = ry.sin_cos();
+        let (sz, cz) = rz.sin_cos();
+        let (mut ax, mut ay) = (1e-6f32, 1e-6f32);
+        let (hw0, hh0) = (rect.width() / 2.0, rect.height() / 2.0);
+        for &(fx, fy) in &[(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+            let x = (fx * 2.0 - 1.0) * hw0;
+            let y = (fy * 2.0 - 1.0) * hh0;
+            let y1 = y * cx;
+            let z1 = y * sx;
+            let x2 = x * cy + z1 * sy;
+            let z2 = -x * sy + z1 * cy;
+            let x3 = x2 * cz - y1 * sz;
+            let y3 = x2 * sz + y1 * cz;
+            let fp = PERSPECTIVE / (PERSPECTIVE - z2).max(80.0);
+            ax = ax.max((x3 * fp).abs());
+            ay = ay.max((y3 * fp).abs());
+        }
+        ((rect.width() / 2.0) / ax)
+            .min((rect.height() / 2.0) / ay)
+            .min(1.0)
+    }
+
+    /// Invert draw_picture's point transform: window position -> normalized
+    /// picture coords. The rotation is orthonormal so the screen projection is
+    /// a plain 2x2; the perspective divisor is recovered by fixed-point
+    /// iteration (its depth term is small, so 4 steps converge hard).
+    fn unproject(&self, rect: Rect, pos: Pos2) -> (f32, f32) {
+        let c = rect.center() + self.pan;
+        let (rx, ry, rz) = (
+            self.rot[0].to_radians(),
+            self.rot[1].to_radians(),
+            self.rot[2].to_radians(),
+        );
+        let (sx, cx) = rx.sin_cos();
+        let (sy, cy) = ry.sin_cos();
+        let (sz, cz) = rz.sin_cos();
+        let k = self.rot_fit(rect);
+        let hw = rect.width() * self.zoom * k / 2.0;
+        let hh = rect.height() * self.zoom * k / 2.0;
+        let ox = pos.x - c.x;
+        let oy = pos.y - c.y;
+        let (a11, a12) = (cy * cz, sx * sy * cz - cx * sz);
+        let (a21, a22) = (cy * sz, sx * sy * sz + cx * cz);
+        let det = a11 * a22 - a12 * a21;
+        if det.abs() < 1e-6 || hw.abs() < 1e-6 || hh.abs() < 1e-6 {
+            // degenerate (edge-on) tilt: plain inverse is the best there is
+            let fx = ((ox / hw + 1.0) / 2.0).clamp(-0.5, 1.5);
+            let fy = ((oy / hh + 1.0) / 2.0).clamp(-0.5, 1.5);
+            return (fx, fy);
+        }
+        let (mut x, mut y, mut f) = (ox / hw, oy / hh, 1.0f32);
+        for _ in 0..4 {
+            let (dx, dy) = (x * hw, y * hh);
+            let z2 = -dx * sy + dy * sx * cy;
+            f = PERSPECTIVE / (PERSPECTIVE - z2).max(80.0);
+            let (ix, iy) = (ox / f, oy / f);
+            x = (a22 * ix - a12 * iy) / det / hw;
+            y = (-a21 * ix + a11 * iy) / det / hh;
+        }
+        let fx = ((x + 1.0) / 2.0).clamp(-0.5, 1.5);
+        let fy = ((y + 1.0) / 2.0).clamp(-0.5, 1.5);
+        (fx, fy)
+    }
+
+    /// Ink the annotation strokes on top of the picture, using exactly the
+    /// same projection so they ride zoom / pan / rotation with the image.
+    fn draw_strokes(&self, ui: &mut egui::Ui, rect: Rect) {
+        if self.strokes.is_empty() && self.cur_stroke.is_none() {
+            return;
+        }
+        let c = rect.center() + self.pan;
+        let (rx, ry, rz) = (
+            self.rot[0].to_radians(),
+            self.rot[1].to_radians(),
+            self.rot[2].to_radians(),
+        );
+        let (sx, cx) = rx.sin_cos();
+        let (sy, cy) = ry.sin_cos();
+        let (sz, cz) = rz.sin_cos();
+        let k = self.rot_fit(rect);
+        let hw = rect.width() * self.zoom * k / 2.0;
+        let hh = rect.height() * self.zoom * k / 2.0;
+        let project = |fx: f32, fy: f32| -> Pos2 {
+            let x = (fx * 2.0 - 1.0) * hw;
+            let y = (fy * 2.0 - 1.0) * hh;
+            let y1 = y * cx;
+            let z1 = y * sx;
+            let x2 = x * cy + z1 * sy;
+            let z2 = -x * sy + z1 * cy;
+            let x3 = x2 * cz - y1 * sz;
+            let y3 = x2 * sz + y1 * cz;
+            let f = PERSPECTIVE / (PERSPECTIVE - z2).max(80.0);
+            Pos2 {
+                x: c.x + x3 * f,
+                y: c.y + y3 * f,
+            }
+        };
+        let mut ink = |st: &StrokeRec| {
+            let w = (st.width * self.zoom * k).max(0.5);
+            if st.pts.len() < 2 {
+                if let Some(&(fx, fy)) = st.pts.first() {
+                    ui.painter().circle_filled(project(fx, fy), w * 0.5, stroke_color(st.tool));
+                }
+                return;
+            }
+            let pts: Vec<Pos2> = st.pts.iter().map(|&(fx, fy)| project(fx, fy)).collect();
+            // open polyline stroked with the tool color/width (0.37: PathShape::line)
+            ui.painter().add(egui::epaint::PathShape::line(
+                pts,
+                egui::Stroke::new(w, stroke_color(st.tool)),
+            ));
+        };
+        for st in &self.strokes {
+            ink(st);
+        }
+        if let Some(cs) = &self.cur_stroke {
+            ink(cs);
+        }
+    }
     fn draw_picture(&self, ui: &mut egui::Ui, rect: Rect) {
         let Some(im) = self.image.as_ref() else { return };
         let c = rect.center() + self.pan;
@@ -1138,31 +1462,8 @@ impl PinApp {
         let (sx, cx) = rx.sin_cos();
         let (sy, cy) = ry.sin_cos();
         let (sz, cz) = rz.sin_cos();
-        // A tilted picture swings outside the window rectangle and gets its
-        // corners clipped. Measure the projected spread of the four corners
-        // (at base zoom) and shrink the picture to fit — unrotated stays 1:1,
-        // and manual zoom above 100% may still crop on purpose.
-        let mut k: f32 = 1.0;
-        if rx.abs() + ry.abs() + rz.abs() > 0.01 {
-            let (mut ax, mut ay) = (1e-6f32, 1e-6f32);
-            let (hw0, hh0) = (rect.width() / 2.0, rect.height() / 2.0);
-            for &(fx, fy) in &[(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-                let x = (fx * 2.0 - 1.0) * hw0;
-                let y = (fy * 2.0 - 1.0) * hh0;
-                let y1 = y * cx;
-                let z1 = y * sx;
-                let x2 = x * cy + z1 * sy;
-                let z2 = -x * sy + z1 * cy;
-                let x3 = x2 * cz - y1 * sz;
-                let y3 = x2 * sz + y1 * cz;
-                let fp = PERSPECTIVE / (PERSPECTIVE - z2).max(80.0);
-                ax = ax.max((x3 * fp).abs());
-                ay = ay.max((y3 * fp).abs());
-            }
-            k = ((rect.width() / 2.0) / ax)
-                .min((rect.height() / 2.0) / ay)
-                .min(1.0);
-        }
+        // shrink a tilted picture so its corners stay inside the window
+        let k = self.rot_fit(rect);
         let hw = (rect.width() * self.zoom * k / 2.0).max(1.0);
         let hh = (rect.height() * self.zoom * k / 2.0).max(1.0);
 
