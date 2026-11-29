@@ -487,6 +487,7 @@ struct PinApp {
     warm_until: f64,
     ct_ready: f64,
     ct_applied: bool,
+    level_sent: Option<bool>,
     movedrag: Option<((f32, f32), Pos2)>,
     sizdrag: Option<((f32, f32), Pos2, Vec2)>,
     cfg_key: Option<String>,
@@ -563,6 +564,7 @@ impl PinApp {
             warm_until: -1.0,
             ct_ready: -1.0,
             ct_applied: false,
+            level_sent: None,
             movedrag: None,
             sizdrag: None,
             cfg_key: None,
@@ -1004,11 +1006,18 @@ impl eframe::App for PinApp {
         if self.ct_ready < 0.0 && tnow > 0.9 {
             self.ct_ready = tnow;
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if self.topmost {
-            egui::WindowLevel::AlwaysOnTop
-        } else {
-            egui::WindowLevel::Normal
-        }));
+        // Only touch the window level when it actually changes. Sending this
+        // every frame makes winit generate a window event every frame, which
+        // kept idle pins repainting at 60 fps forever (~15% of a core each).
+        let want_top = self.topmost;
+        if self.level_sent != Some(want_top) {
+            self.level_sent = Some(want_top);
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if want_top {
+                egui::WindowLevel::AlwaysOnTop
+            } else {
+                egui::WindowLevel::Normal
+            }));
+        }
         {
             let vrc = ctx.input(|i| (i.viewport().outer_rect.map(|r| r.min), i.viewport().inner_rect.map(|r| r.size())));
             self.last_outer = vrc.0;
@@ -1341,7 +1350,7 @@ impl eframe::App for PinApp {
                         .corner_radius(10.0)
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("PinPicture v 1.9.6 (Rust port)").size(18.0));
+                            ui.label(egui::RichText::new("PinPicture v 1.9.7 (Rust port)").size(18.0));
                             ui.label("Pin any picture to the desktop");
                             ui.label("Original: vhanla — https://github.com/vhanla/PinPicture");
                             ui.label("Right-click picture for the menu · drag with the bar · Ctrl+wheel zoom");
